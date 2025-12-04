@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<title>Movable & Rotatable Lines</title>
+<style>
+  body { margin: 0; }
+  canvas { background: #f7f7f7; display: block; }
+</style>
+</head>
+<body>
+
+<canvas id="c" width="800" height="600"></canvas>
+
+<script>
+const canvas = document.getElementById("c");
+const ctx = canvas.getContext("2d");
+
+let lines = [
+  { p1:{x:100,y:100}, p2:{x:300,y:200} },
+  { p1:{x:200,y:300}, p2:{x:500,y:400} }
+];
+
+let dragging = null;
+
+// 線の中心点
+function center(line) {
+  return {
+    x: (line.p1.x + line.p2.x) / 2,
+    y: (line.p1.y + line.p2.y) / 2
+  };
+}
+
+// 点と線分距離
+function pointLineDistance(px, py, x1, y1, x2, y2) {
+  const A = px - x1, B = py - y1;
+  const C = x2 - x1, D = y2 - y1;
+  const dot = A*C + B*D;
+  const len = C*C + D*D;
+  let t = dot / len;
+  t = Math.max(0, Math.min(1, t));
+  const x = x1 + t*C;
+  const y = y1 + t*D;
+  return Math.sqrt((px - x)**2 + (py - y)**2);
+}
+
+// ヒットテスト
+function hitTest(x, y) {
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+
+    // 端点
+    for (let p of ["p1","p2"]) {
+      if ((x - line[p].x)**2 + (y - line[p].y)**2 < 10*10) {
+        return { type:"endpoint", lineIndex:i, point:p };
+      }
+    }
+
+    const dist = pointLineDistance(x, y, line.p1.x, line.p1.y, line.p2.x, line.p2.y);
+
+    // 回転：中心付近
+    if (dist < 10) {
+      return { type:"rotate", lineIndex:i, center:center(line) };
+    }
+
+    // 平行移動
+    if (dist < 20) {
+      return { type:"move", lineIndex:i, start:{x, y} };
+    }
+  }
+  return null;
+}
+
+// 説明文の描画
+function drawDescription() {
+  const text = "２本の直線が平行関係にあるときは青色、垂直関係にあるときは赤色";
+  ctx.font = "16px sans-serif";
+  ctx.fillStyle = "black";
+  
+  const margin = 10;
+  const textWidth = ctx.measureText(text).width;
+  const x = canvas.width - textWidth - margin;
+  const y = canvas.height - margin;
+
+  ctx.fillText(text, x, y);
+}
+
+// 描画
+function draw() {
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+
+  const angle1 = Math.atan2(lines[0].p2.y - lines[0].p1.y,
+                            lines[0].p2.x - lines[0].p1.x);
+  const angle2 = Math.atan2(lines[1].p2.y - lines[1].p1.y,
+                            lines[1].p2.x - lines[1].p1.x);
+
+  const diff = Math.abs(angle1 - angle2);
+
+  const parallel = diff < 0.05 || Math.abs(diff - Math.PI) < 0.05;
+  const perpendicular = Math.abs(diff - Math.PI/2) < 0.05;
+
+  for (let line of lines) {
+    let color = "black";
+    if (parallel) color = "blue";
+    else if (perpendicular) color = "red";
+
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.moveTo(line.p1.x, line.p1.y);
+    ctx.lineTo(line.p2.x, line.p2.y);
+    ctx.stroke();
+  }
+
+  // 説明文を右下に描画
+  drawDescription();
+}
+
+let baseAngle = 0;
+let startAngle = 0;
+
+canvas.addEventListener("mousedown", e => {
+  const rect = canvas.getBoundingClientRect();
+  const x = e.clientX - rect.left;
+  const y = e.clientY - rect.top;
+
+  dragging = hitTest(x, y);
+
+  if (dragging?.type === "rotate") {
+    const line = lines[dragging.lineIndex];
+    const c = dragging.center;
+    baseAngle = Math.atan2(line.p2.y - line.p1.y, line.p2.x - line.p1.x);
+    startAngle = Math.atan2(y - c.y, x - c.x);
+  }
+
+  if (dragging?.type === "move") {
+    dragging.prev = {x, y};
+  }
+});
+
+canvas.addEventListener("mousemove", e => {
+  if (!dragging) return;
+
+  const rect = canvas.getBoundingClientRect();
+  const x = e.clientX - rect.left;
+  const y = e.clientY - rect.top;
+
+  let line = lines[dragging.lineIndex];
+
+  if (dragging.type === "endpoint") {
+    line[dragging.point] = {x, y};
+  }
+  else if (dragging.type === "rotate") {
+    const c = dragging.center;
+    const nowAngle = Math.atan2(y - c.y, x - c.x);
+    const delta = nowAngle - startAngle;
+    const newAngle = baseAngle + delta;
+
+    const length = Math.hypot(line.p2.x - line.p1.x, line.p2.y - line.p1.y) / 2;
+
+    line.p1 = {
+      x: c.x - Math.cos(newAngle)*length,
+      y: c.y - Math.sin(newAngle)*length
+    };
+    line.p2 = {
+      x: c.x + Math.cos(newAngle)*length,
+      y: c.y + Math.sin(newAngle)*length
+    };
+  }
+  else if (dragging.type === "move") {
+    const dx = x - dragging.prev.x;
+    const dy = y - dragging.prev.y;
+
+    line.p1.x += dx; line.p1.y += dy;
+    line.p2.x += dx; line.p2.y += dy;
+
+    dragging.prev = {x, y};
+  }
+
+  draw();
+});
+
+canvas.addEventListener("mouseup", () => dragging = null);
+canvas.addEventListener("mouseleave", () => dragging = null);
+
+draw();
+</script>
+
+</body>
+</html>
